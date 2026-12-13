@@ -87,6 +87,15 @@
   .addform input{padding:10px 12px;font-size:14px;border:1px solid var(--line);border-radius:10px;outline:none;min-width:0;background:var(--card)}
   .addform input:focus{border-color:var(--red)}
   .addform button{padding:10px 16px;border:0;border-radius:10px;background:var(--green);color:#fff;font-size:14px;cursor:pointer}
+  .trow{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:8px}
+  .trow .tname{font-weight:600}
+  .trow .tamt{font-weight:700;text-align:right}
+  .trow .tsub{font-size:12.5px;color:var(--muted)}
+  .trow .tsub.r{text-align:right}
+  .trow .bar{grid-column:1 / -1;margin-top:4px}
+  .trow.grand{background:var(--red);border-color:var(--red);color:#fff}
+  .trow.grand .tsub{color:#ffe3de}
+  .trow.grand .tamt{font-size:22px}
   .empty{margin-top:16px;padding:18px;text-align:center;color:var(--muted);font-size:14px;background:var(--card);border:1px dashed var(--line);border-radius:12px}
   @media (max-width:560px){
     .addform{grid-template-columns:1fr 1fr}
@@ -130,6 +139,7 @@
       <button data-tab="newyear">🎆 New Year Expenses</button>
       <button data-tab="friends">🍻 Friends Ganap</button>
       <button data-tab="others">➕ Others</button>
+      <button data-tab="total">📊 Total</button>
     </nav>
 
     <!-- GIFTS TAB -->
@@ -170,6 +180,7 @@
     <section id="panel-newyear" class="panel hidden"></section>
     <section id="panel-friends" class="panel hidden"></section>
     <section id="panel-others" class="panel hidden"></section>
+    <section id="panel-total" class="panel hidden"></section>
 
     <div class="actions">
       <button id="print">Print this tab</button>
@@ -449,11 +460,56 @@ function renderTab(k){
 }
 function persist(){ save(TAB_KEY, tabStore); }
 
+/* ---------------- TOTAL TAB ---------------- */
+function renderTotal(){
+  const panel = document.getElementById("panel-total");
+  const allGifts = DATA.flatMap(g => g.items);
+  const gTotal = allGifts.reduce((a,i) => a + effective(i), 0);
+  const gPaid = allGifts.filter(i => ticks[i.id]).reduce((a,i) => a + effective(i), 0);
+  const gCount = allGifts.filter(i => !i.outside).length;
+  const gDone = allGifts.filter(i => !i.outside && ticks[i.id]).length;
+
+  const rows = [{ name:"🎁 Gifts", total:gTotal, paid:gPaid, done:gDone, count:gCount, budget:BUDGET }];
+  Object.keys(TABS).forEach(k => {
+    const st = tabStore[k];
+    rows.push({
+      name: TABS[k].title,
+      total: st.items.reduce((a,i) => a + (Number(i.amount) || 0), 0),
+      paid: st.items.filter(i => i.done).reduce((a,i) => a + (Number(i.amount) || 0), 0),
+      done: st.items.filter(i => i.done).length,
+      count: st.items.length,
+      budget: Number(st.budget) || 0
+    });
+  });
+  const grand = rows.reduce((a,r) => a + r.total, 0);
+  const paid = rows.reduce((a,r) => a + r.paid, 0);
+  const still = grand - paid;
+
+  let html =
+    '<p class="desc">Everything in one place: gifts plus every other tab. "Spent" counts only the items you ticked as done. "Still to buy" is what is left.</p>' +
+    '<div class="trow grand"><div><div class="tname">Grand total</div><div class="tsub">All tabs together</div></div>' +
+      '<div class="tamt">' + peso(grand) + '</div>' +
+      '<div class="tsub">Spent so far: ' + peso(paid) + '</div><div class="tsub r">Still to buy: ' + peso(still) + '</div>' +
+      '<div class="bar"><i style="width:' + (grand ? Math.min(100, paid / grand * 100) : 0) + '%;background:#fff"></i></div></div>';
+
+  rows.forEach(r => {
+    const over = r.budget > 0 && r.total > r.budget;
+    html +=
+      '<div class="trow"><div><div class="tname">' + esc(r.name) + '</div>' +
+        '<div class="tsub">' + r.done + '/' + r.count + ' done · spent ' + peso(r.paid) + '</div></div>' +
+      '<div><div class="tamt">' + peso(r.total) + '</div>' +
+        (r.budget > 0 ? '<div class="tsub r" style="' + (over ? "color:#c0392b;font-weight:600" : "") + '">' + (over ? peso(r.total - r.budget) + ' over ' : "of ") + peso(r.budget) + (over ? "" : " budget") + '</div>' : '<div class="tsub r">no budget set</div>') +
+      '</div>' +
+      '<div class="bar"><i style="width:' + (r.total ? Math.min(100, r.paid / r.total * 100) : 0) + '%"></i></div></div>';
+  });
+  panel.innerHTML = html;
+}
+
 /* ---------------- TABS NAV ---------------- */
 function showTab(name){
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll(".panel").forEach(p => p.classList.toggle("hidden", p.id !== "panel-" + name));
-  if (name === "gifts") renderGifts(); else renderTab(name);
+  if (name === "gifts") renderGifts(); else if (name === "total") renderTotal(); else renderTab(name);
   try { sessionStorage.setItem("plannerTab", name); } catch(e){}
 }
 document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -468,7 +524,7 @@ function unlock(){
   document.getElementById("lock").classList.add("hidden");
   document.getElementById("app").classList.remove("hidden");
   let start = "gifts";
-  try { const t = sessionStorage.getItem("plannerTab"); if (t && (t === "gifts" || TABS[t])) start = t; } catch(e){}
+  try { const t = sessionStorage.getItem("plannerTab"); if (t && (t === "gifts" || t === "total" || TABS[t])) start = t; } catch(e){}
   showTab(start);
 }
 
